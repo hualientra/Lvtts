@@ -20,7 +20,6 @@ class LvdouTtsService : TextToSpeechService() {
 
     override fun onCreate() {
         super.onCreate()
-        // 背景預先初始化原生引擎與繁簡字典，降低首次朗讀延遲
         Thread {
             NativeTtsEngine.ensureInitialized(applicationContext)
         }.start()
@@ -102,17 +101,24 @@ class LvdouTtsService : TextToSpeechService() {
             return
         }
 
-        val chunks = TextProcessor.splitIntoChunks(text, maxChars = 42)
-        if (chunks.isEmpty()) {
+        val rotateEnabled = VoiceRepository.isRotationEnabled(applicationContext)
+        val isDialogueMode = rotateEnabled &&
+            (VoiceRepository.getRotationMode(applicationContext) == VoiceRepository.ROTATE_MODE_DIALOGUE)
+
+        val taggedChunks = TextProcessor.splitIntoTaggedChunks(
+            rawText = text,
+            maxChars = 42,
+            tagDialogue = isDialogueMode
+        )
+        if (taggedChunks.isEmpty()) {
             callback.done()
             return
         }
 
-        // 若閱讀器有明確指定音色則使用它，否則即時跟隨 App 主介面目前選中的預設音色
         val requestedId = request.voiceName?.takeIf { it.isNotBlank() }
             ?: activeVoiceName?.takeIf { it.isNotBlank() }
             ?: VoiceRepository.getSelectedVoiceId(applicationContext)
-        val voice = VoiceRepository.findVoice(applicationContext, requestedId)
+        val narratorVoice = VoiceRepository.findVoice(applicationContext, requestedId)
 
         val readerRate = if (request.speechRate > 0) request.speechRate / 100.0f else 1.0f
         val speedMul = (readerRate.coerceIn(0.6f, 1.8f) * VoiceRepository.getGlobalSpeed(applicationContext))
@@ -136,14 +142,33 @@ class LvdouTtsService : TextToSpeechService() {
         }
 
         val maxBuf = callback.maxBufferSize.coerceAtLeast(4096)
+        var prevWasDialogue = false
 
-        for ((idx, chunk) in chunks.withIndex()) {
+        for ((idx, pair) in taggedChunks.withIndex()) {
             if (isStopped) break
+            val (chunk, isDialogue) = pair
+
+            val voiceForChunk = when {
+                !rotateEnabled -> narratorVoice
+                isDialogueMode -> {
+                    if (!isDialogue) {
+                        narratorVoice
+                    } else {
+                        if (!prevWasDialogue) {
+                            VoiceRepository.nextVoiceForDialogue(applicationContext, narratorVoice)
+                        } else {
+                            VoiceRepository.getCurrentLastDialogueOrFallback(applicationContext, narratorVoice)
+                        }
+                    }
+                }
+                else -> VoiceRepository.nextVoiceForEveryN(applicationContext)
+            }
+            prevWasDialogue = isDialogue
 
             val pcm = NativeTtsEngine.synthesizeChunk(
                 context = applicationContext,
                 chunk = chunk,
-                voice = voice,
+                voice = voiceForChunk,
                 speedMul = speedMul,
                 airScale = airScale,
                 pitchOffsetSemi = pitchOffsetSemi,
@@ -156,7 +181,7 @@ class LvdouTtsService : TextToSpeechService() {
                 if (!writeBytes(callback, bytes, maxBuf)) break
             }
 
-            if (idx < chunks.lastIndex && silenceBytes.isNotEmpty() && !isStopped) {
+            if (idx < taggedChunks.lastIndex && silenceBytes.isNotEmpty() && !isStopped) {
                 if (!writeBytes(callback, silenceBytes, maxBuf)) break
             }
         }
