@@ -116,7 +116,6 @@ class HttpTtsServerService : Service() {
 
         acceptThread = Thread {
             try {
-                // 背景預先載入引擎
                 NativeTtsEngine.ensureInitialized(applicationContext)
 
                 val socket = ServerSocket(port, 32, InetAddress.getByName("127.0.0.1"))
@@ -217,6 +216,10 @@ class HttpTtsServerService : Service() {
                         put("engine_ready", NativeTtsEngine.isReady())
                         put("voice_count", VoiceRepository.getAllVoices(applicationContext).size)
                         put("selected_voice", selId)
+                        put("rotation_enabled", VoiceRepository.isRotationEnabled(applicationContext))
+                        put("rotation_mode", VoiceRepository.getRotationMode(applicationContext))
+                        put("rotation_every_n", VoiceRepository.getRotationEveryN(applicationContext))
+                        put("rotation_pool", VoiceRepository.getRotationPoolMode(applicationContext))
                         put("model_version", NativeTtsEngine.getModelVersionSummary(applicationContext))
                         put("port", boundPort)
                     }
@@ -272,6 +275,7 @@ class HttpTtsServerService : Service() {
                     if (obj.has("speed")) params["speed"] = obj.optString("speed")
                     if (obj.has("air")) params["air"] = obj.optString("air")
                     if (obj.has("pause")) params["pause"] = obj.optString("pause")
+                    if (obj.has("rotate")) params["rotate"] = obj.optString("rotate")
                 } catch (_: Exception) {
                 }
             } else {
@@ -287,13 +291,13 @@ class HttpTtsServerService : Service() {
 
         val voiceId = params["voice"] ?: params["speaker"] ?: params["v"]
             ?: VoiceRepository.getSelectedVoiceId(applicationContext)
-        val voice = VoiceRepository.findVoice(applicationContext, voiceId)
+        val narratorVoice = VoiceRepository.findVoice(applicationContext, voiceId)
 
         val defaultSpeed = VoiceRepository.getGlobalSpeed(applicationContext)
         val rawSpeed = params["speed"]?.toFloatOrNull() ?: params["rate"]?.toFloatOrNull()
         val speedMul = when {
             rawSpeed == null || rawSpeed <= 0f -> defaultSpeed
-            rawSpeed > 3.0f -> (rawSpeed / 15.0f).coerceIn(0.6f, 1.8f) // 相容閱讀原始 speakSpeed (5~50)
+            rawSpeed > 3.0f -> (rawSpeed / 15.0f).coerceIn(0.6f, 1.8f)
             else -> rawSpeed.coerceIn(0.6f, 1.8f)
         }
 
@@ -302,16 +306,22 @@ class HttpTtsServerService : Service() {
         val pauseMs = params["pause"]?.toIntOrNull()?.coerceIn(0, 800)
             ?: VoiceRepository.getPauseMs(applicationContext)
 
-        val pcm = NativeTtsEngine.synthesizeLongText(
+        val forceRotate: Boolean? = when (params["rotate"]?.lowercase()) {
+            "1", "true", "on" -> true
+            "0", "false", "off" -> false
+            else -> null
+        }
+
+        val pcm = NativeTtsEngine.synthesizeLongTextWithRotation(
             context = applicationContext,
             rawText = text,
-            voice = voice,
+            narratorVoice = narratorVoice,
             speedMul = speedMul,
             airScale = airScale,
-            pauseMs = pauseMs
+            pauseMs = pauseMs,
+            forceRotation = forceRotate
         )
         if (pcm.isEmpty()) {
-            // 回傳極短靜音 WAV，避免閱讀器報網路錯誤
             val wav = TextProcessor.buildWavBytes(ShortArray(2400), NativeTtsEngine.SAMPLE_RATE)
             writeBytes(output, 200, "OK", "audio/wav", wav)
             return
