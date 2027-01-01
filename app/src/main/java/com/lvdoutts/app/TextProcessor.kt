@@ -14,6 +14,8 @@ object TextProcessor {
     private val charMap = HashMap<Int, String>(8192)
     private var maxPhraseLen = 1
 
+    private val QUOTE_REGEX = Regex("([「『“][^」』”\\n]{1,500}[」』”])")
+
     private fun ensureDictsLoaded(context: Context) {
         if (dictsLoaded) return
         synchronized(dictLock) {
@@ -220,7 +222,6 @@ object TextProcessor {
             }
         }
 
-        // 若最後仍有無標點超長句子，硬切以防記憶體尖峰
         val safeFinal = mutableListOf<String>()
         val hardLimit = (maxChars * 1.8f).toInt().coerceAtLeast(60)
         for (s in result) {
@@ -237,6 +238,40 @@ object TextProcessor {
             }
         }
         return safeFinal
+    }
+
+    /** 依引號「」/『』/“”標記旁白與對話：Pair(句子, 是否為角色對話) */
+    fun splitIntoTaggedChunks(
+        rawText: String,
+        maxChars: Int = 45,
+        tagDialogue: Boolean = false
+    ): List<Pair<String, Boolean>> {
+        if (!tagDialogue) {
+            return splitIntoChunks(rawText, maxChars).map { it to false }
+        }
+
+        val tagged = mutableListOf<Pair<String, Boolean>>()
+        var lastEnd = 0
+        for (m in QUOTE_REGEX.findAll(rawText)) {
+            if (m.range.first > lastEnd) {
+                val narration = rawText.substring(lastEnd, m.range.first)
+                for (sent in splitIntoChunks(narration, maxChars)) {
+                    tagged.add(sent to false)
+                }
+            }
+            val dlg = m.value
+            for (sent in splitIntoChunks(dlg, maxChars)) {
+                tagged.add(sent to true)
+            }
+            lastEnd = m.range.last + 1
+        }
+        if (lastEnd < rawText.length) {
+            val tail = rawText.substring(lastEnd)
+            for (sent in splitIntoChunks(tail, maxChars)) {
+                tagged.add(sent to false)
+            }
+        }
+        return tagged
     }
 
     private fun splitKeepPunct(text: String, delimRegex: Regex): List<String> {
