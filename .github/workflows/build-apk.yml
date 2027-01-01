@@ -157,17 +157,48 @@ jobs:
           rm -rf app/src/main/cpp/wasm3
           git clone --depth 1 https://github.com/wasm3/wasm3.git app/src/main/cpp/wasm3
           python3 - <<'PY'
+          import re
           from pathlib import Path
-          for p in Path("app/src/main/cpp/wasm3/source").glob("*.h"):
+
+          macro_def = re.compile(r'^([ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+)(.*musttail.*)$')
+          raw_attr = re.compile(r'__attribute__\s*\(\(\s*(?:__)?musttail(?:__)?\s*\)\)|\[\[\s*(?:clang|gnu)::musttail\s*\]\]')
+
+          for p in sorted(Path("app/src/main/cpp/wasm3/source").glob("*.[ch]")):
               t = p.read_text(encoding="utf-8", errors="ignore")
-              if "musttail" in t:
-                  nt = t.replace("__has_attribute(musttail)", "__has_attribute(musttail) && !defined(__arm__)")
-                  if nt != t:
-                      p.write_text(nt, encoding="utf-8")
-                      print(f"Patched musttail in {p}")
-                  for i, line in enumerate(nt.splitlines(), 1):
-                      if "musttail" in line:
-                          print(f"  {p.name}:{i}: {line.strip()}")
+              if "musttail" not in t.lower():
+                  continue
+              new_lines = []
+              changed = False
+              used_fallback = False
+              for line in t.splitlines(True):
+                  m = macro_def.match(line.rstrip("\r\n"))
+                  if m:
+                      name = m.group(2)
+                      orig = line.rstrip("\r\n")
+                      new_lines.append(f"#if defined(__arm__)\n#  define {name}\n#else\n{orig}\n#endif\n")
+                      changed = True
+                  elif "musttail" in line and raw_attr.search(line):
+                      new_lines.append(raw_attr.sub("M3_LV_MUSTTAIL", line))
+                      used_fallback = True
+                      changed = True
+                  else:
+                      new_lines.append(line)
+              if changed:
+                  out = "".join(new_lines)
+                  if used_fallback:
+                      guard = (
+                          "#if defined(__arm__)\n"
+                          "#  define M3_LV_MUSTTAIL\n"
+                          "#else\n"
+                          "#  define M3_LV_MUSTTAIL __attribute__((musttail))\n"
+                          "#endif\n"
+                      )
+                      out = guard + out
+                  p.write_text(out, encoding="utf-8")
+                  print(f"PATCHED {p.name}")
+              for i, line in enumerate("".join(new_lines).splitlines(), 1):
+                  if "musttail" in line.lower():
+                      print(f"  {p.name}:{i}: {line.strip()}")
           PY
 
       - name: Download OpenCC Traditional-to-Simplified dictionaries
