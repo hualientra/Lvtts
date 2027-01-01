@@ -133,7 +133,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 卡片 2：選擇預設男女正常音色（240+ 位，無機器人聲） -->
+        <!-- 卡片 2：選擇預設男女正常音色 / 小說旁白 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -153,7 +153,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="2. 選擇預設男女音色（無機器人音）"
+                    android:text="2. 選擇預設音色 / 小說旁白（無機器人音）"
                     android:textColor="@color/lvdou_primary"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -176,7 +176,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="選擇朗讀音色"
+                    android:text="選擇朗讀音色（小說模式下作為旁白主講）"
                     android:textColor="@color/lvdou_text"
                     android:textSize="13sp" />
 
@@ -281,13 +281,138 @@
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
                         android:backgroundTint="@color/lvdou_primary"
-                        android:text="✅ 設為預設音色"
+                        android:text="✅ 設為預設 / 旁白"
                         android:textColor="@android:color/white" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 卡片 3：手動精調與另存新音色工作台 -->
+        <!-- 卡片 3：多主播輪播與小說對話自動換角（新增） -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            app:cardBackgroundColor="#EFF6FF"
+            app:cardCornerRadius="12dp"
+            app:cardElevation="2dp"
+            app:strokeColor="#BFDBFE"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="3. 🎭 多主播輪播 ＋ 小說對話自動換角"
+                    android:textColor="#1D4ED8"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <CheckBox
+                    android:id="@+id/cbRotationEnabled"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="啟用自動換主播（靜讀天下 / 閱讀 / HTTP 同步生效）"
+                    android:textColor="@color/lvdou_text"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="切換模式"
+                    android:textColor="@color/lvdou_text"
+                    android:textSize="13sp" />
+
+                <Spinner
+                    android:id="@+id/spRotationMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="44dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="抽樣音色池（優先跨性別 / 跨群組切換）"
+                    android:textColor="@color/lvdou_text"
+                    android:textSize="13sp" />
+
+                <Spinner
+                    android:id="@+id/spRotationPool"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="44dp" />
+
+                <LinearLayout
+                    android:id="@+id/layoutEveryNBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvRotationEveryN"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="每隔幾句自動換主播：3 句"
+                        android:textColor="@color/lvdou_text"
+                        android:textSize="13sp" />
+
+                    <SeekBar
+                        android:id="@+id/sbRotationEveryN"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvRotationStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@android:color/white"
+                    android:padding="8dp"
+                    android:text="目前狀態：未啟用"
+                    android:textColor="@color/lvdou_muted"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnPreviewRotation"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:text="🎧 試聽換角效果"
+                        android:textColor="#1D4ED8" />
+
+                    <Button
+                        android:id="@+id/btnResetRotation"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:text="↺ 重置計數"
+                        android:textColor="@color/lvdou_muted" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- 卡片 4：手動精調與另存新音色工作台 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -307,7 +432,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="3. 手動調參數 ＋ 另存新音色"
+                    android:text="4. 手動調參數 ＋ 另存新音色"
                     android:textColor="@color/lvdou_primary"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -550,7 +675,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 卡片 4：離線模型狀態與自動更新 -->
+        <!-- 卡片 5：離線模型狀態與自動更新 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -571,7 +696,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="4. 離線模型版本與更新"
+                    android:text="5. 離線模型版本與更新"
                     android:textColor="@color/lvdou_primary"
                     android:textSize="16sp"
                     android:textStyle="bold" />
