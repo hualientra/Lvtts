@@ -181,6 +181,7 @@ struct EngineState {
     std::vector<uint8_t> g2pWasmBytes;
     IM3Environment m3Env = nullptr;
     IM3Runtime m3Rt = nullptr;
+    IM3Module m3Mod = nullptr;
     IM3Function fnResetAll = nullptr;
     IM3Function fnReset = nullptr;
     IM3Function fnAlloc = nullptr;
@@ -193,6 +194,7 @@ struct EngineState {
             m3_FreeRuntime(m3Rt);
             m3Rt = nullptr;
         }
+        m3Mod = nullptr;
         if (m3Env) {
             m3_FreeEnvironment(m3Env);
             m3Env = nullptr;
@@ -244,6 +246,7 @@ struct EngineState {
             releaseG2p();
             return false;
         }
+        m3Mod = mod;
 
         if (m3_FindFunction(&fnResetAll,   m3Rt, "wasm_reset_all") ||
             m3_FindFunction(&fnReset,      m3Rt, "wasm_reset") ||
@@ -270,9 +273,9 @@ struct EngineState {
             return false;
         }
 
-        uint32_t memBytes = 0;
-        uint8_t* mem = m3_GetMemory(m3Rt, &memBytes, 0);
-        if (!mem || static_cast<uint64_t>(ptr) + mSize > memBytes) {
+        size_t memBytes = 0;
+        uint8_t* mem = m3_GetMemory(m3Mod, &memBytes, 0);
+        if (!mem || static_cast<uint64_t>(ptr) + mSize > static_cast<uint64_t>(memBytes)) {
             LOGE("g2p WASM 記憶體越界");
             releaseG2p();
             return false;
@@ -315,16 +318,16 @@ struct EngineState {
     }
 
     std::string g2pConvertChunk(const std::string& chunk) {
-        if (!m3Rt || chunk.empty()) return "";
+        if (!m3Rt || !m3Mod || chunk.empty()) return "";
         if (m3_CallV(fnReset)) return "";
 
         uint32_t inLen = static_cast<uint32_t>(chunk.size() + 1);
         uint32_t ptr = 0;
         if (m3_CallV(fnAlloc, inLen) || m3_GetResultsV(fnAlloc, &ptr)) return "";
 
-        uint32_t memBytes = 0;
-        uint8_t* mem = m3_GetMemory(m3Rt, &memBytes, 0);
-        if (!mem || static_cast<uint64_t>(ptr) + inLen > memBytes) return "";
+        size_t memBytes = 0;
+        uint8_t* mem = m3_GetMemory(m3Mod, &memBytes, 0);
+        if (!mem || static_cast<uint64_t>(ptr) + inLen > static_cast<uint64_t>(memBytes)) return "";
         std::memcpy(mem + ptr, chunk.c_str(), inLen);
 
         int32_t outLen = 0;
@@ -335,8 +338,8 @@ struct EngineState {
         uint32_t outPtr = 0;
         if (m3_CallV(fnG2pOutPtr) || m3_GetResultsV(fnG2pOutPtr, &outPtr)) return "";
 
-        mem = m3_GetMemory(m3Rt, &memBytes, 0);
-        if (!mem || static_cast<uint64_t>(outPtr) + static_cast<uint32_t>(outLen) > memBytes) {
+        mem = m3_GetMemory(m3Mod, &memBytes, 0);
+        if (!mem || static_cast<uint64_t>(outPtr) + static_cast<uint32_t>(outLen) > static_cast<uint64_t>(memBytes)) {
             return "";
         }
 
