@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import java.util.Random
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -89,6 +90,14 @@ private data class GroupSpec(
 )
 
 object VoiceRepository {
+    const val ROTATE_MODE_EVERY_N = "every_n"
+    const val ROTATE_MODE_DIALOGUE = "dialogue_quote"
+
+    const val POOL_ALL = "all"
+    const val POOL_FEMALE = "female"
+    const val POOL_MALE = "male"
+    const val POOL_CUSTOM_ONLY = "custom_only"
+
     private const val PREFS_NAME = "lvdou_tts_prefs"
     private const val KEY_SELECTED_VOICE = "selected_voice_id"
     private const val KEY_GLOBAL_SPEED = "global_speed_mul"
@@ -96,6 +105,13 @@ object VoiceRepository {
     private const val KEY_HTTP_PORT = "http_server_port"
     private const val KEY_PAUSE_MS = "sentence_pause_ms"
     private const val KEY_AUTO_T2S = "auto_t2s_enabled"
+
+    // 多主播自動輪播與小說對話換角設定
+    private const val KEY_ROTATION_ENABLED = "rotation_enabled"
+    private const val KEY_ROTATION_MODE = "rotation_mode"
+    private const val KEY_ROTATION_EVERY_N = "rotation_every_n"
+    private const val KEY_ROTATION_POOL_MODE = "rotation_pool_mode"
+
     private const val CUSTOM_VOICES_FILENAME = "custom_voices.json"
 
     val EQ_LABELS: LinkedHashMap<String, String> = linkedMapOf(
@@ -139,6 +155,13 @@ object VoiceRepository {
     private val builtinList: List<VoicePreset> by lazy { buildBuiltinVoices() }
     private var cachedCustom: MutableList<VoicePreset>? = null
 
+    // 執行期輪播狀態（跨閱讀器句子連續計數，確保「每 N 句換人」生效）
+    private val rotationLock = Any()
+    private val rotationRng = Random()
+    private var everyNCounter = 0
+    private var activeRotatedVoice: VoicePreset? = null
+    private var lastDialogueVoice: VoicePreset? = null
+
     private fun halton(index: Int, base: Int): Double {
         var f = 1.0
         var r = 0.0
@@ -152,7 +175,6 @@ object VoiceRepository {
     }
 
     private fun lerp(a: Double, b: Double, t: Double): Double = a + (b - a) * t
-
     private fun round2(v: Double): Float = ((v * 100.0).roundToInt() / 100.0).toFloat()
     private fun round3(v: Double): Float = ((v * 1000.0).roundToInt() / 1000.0).toFloat()
 
@@ -260,6 +282,72 @@ object VoiceRepository {
             all.firstOrNull { it.id.equals(id.trim(), ignoreCase = true) }?.let { return it }
         }
         return builtinList.firstOrNull { it.id == "F25" } ?: builtinList.first()
+    }
+
+    // ---- 智慧跨組／跨性別輪播挑聲 ----
+    fun getRotationPool(context: Context, excludeId: String? = null): List<VoicePreset> {
+        val all = getAllVoices(context)
+        val filtered = when (getRotationPoolMode(context)) {
+            POOL_FEMALE -> all.filter { it.gender == "female" }
+            POOL_MALE -> all.filter { it.gender == "male" }
+            POOL_CUSTOM_ONLY -> all.filter { it.isCustom }.ifEmpty { all }
+            else -> all
+        }.ifEmpty { all }
+
+        if (excludeId.isNullOrBlank() || filtered.size <= 1) return filtered
+        return filtered.filter { it.id != excludeId }.ifEmpty { filtered }
+    }
+
+    private fun pickDistinctVoiceLocked(pool: List<VoicePreset>, lastVoice: VoicePreset?): VoicePreset {
+        if (pool.size <= 1) return pool.first()
+        if (lastVoice == null) return pool[rotationRng.nextInt(pool.size)]
+
+        val diffGender = pool.filter { it.gender != lastVoice.gender }
+        val diffGroup = pool.filter { it.group != lastVoice.group }
+        if (diffGender.isNotEmpty() && rotationRng.nextDouble() < 0.65) {
+            return diffGender[rotationRng.nextInt(diffGender.size)]
+        }
+        if (diffGroup.isNotEmpty()) {
+            return diffGroup[rotationRng.nextInt(diffGroup.size)]
+        }
+        val others = pool.filter { it.id != lastVoice.id }.ifEmpty { pool }
+        return others[rotationRng.nextInt(others.size)]
+    }
+
+    /** 每 N 句輪播模式下取得下一句應使用的主播音色 */
+    fun nextVoiceForEveryN(context: Context): VoicePreset = synchronized(rotationLock) {
+        val pool = getRotationPool(context)
+        val everyN = getRotationEveryN(context)
+        val current = activeRotatedVoice
+        if (current == null || pool.none { it.id == current.id } || everyNCounter >= everyN) {
+            val next = pickDistinctVoiceLocked(pool, current)
+            activeRotatedVoice = next
+            everyNCounter = 1
+            next
+        } else {
+            everyNCounter += 1
+            current
+        }
+    }
+
+    /** 小說對話模式下取得角色音色（自動避開旁白與上一位對話角色） */
+    fun nextVoiceForDialogue(context: Context, narratorVoice: VoicePreset): VoicePreset =
+        synchronized(rotationLock) {
+            val pool = getRotationPool(context, excludeId = narratorVoice.id)
+            val next = pickDistinctVoiceLocked(pool, lastDialogueVoice ?: narratorVoice)
+            lastDialogueVoice = next
+            next
+        }
+
+    fun getCurrentLastDialogueOrFallback(context: Context, narratorVoice: VoicePreset): VoicePreset =
+        synchronized(rotationLock) {
+            lastDialogueVoice ?: nextVoiceForDialogue(context, narratorVoice)
+        }
+
+    fun resetRotation() = synchronized(rotationLock) {
+        everyNCounter = 0
+        activeRotatedVoice = null
+        lastDialogueVoice = null
     }
 
     fun addCustomVoice(
@@ -371,6 +459,7 @@ object VoiceRepository {
         }
         if (removed) {
             saveCustomLocked(context, existing)
+            resetRotation()
             if (getSelectedVoiceId(context) == id || (id == "ALL" && getSelectedVoiceId(context).startsWith("C"))) {
                 setSelectedVoiceId(context, "F25")
             }
@@ -421,5 +510,43 @@ object VoiceRepository {
 
     fun setAutoT2sEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_T2S, enabled).apply()
+    }
+
+    // ---- 輪播與對話換角設定讀寫 ----
+    fun isRotationEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ROTATION_ENABLED, false)
+
+    fun setRotationEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ROTATION_ENABLED, enabled).apply()
+        resetRotation()
+    }
+
+    fun getRotationMode(context: Context): String =
+        prefs(context).getString(KEY_ROTATION_MODE, ROTATE_MODE_DIALOGUE) ?: ROTATE_MODE_DIALOGUE
+
+    fun setRotationMode(context: Context, mode: String) {
+        val safe = if (mode == ROTATE_MODE_EVERY_N) ROTATE_MODE_EVERY_N else ROTATE_MODE_DIALOGUE
+        prefs(context).edit().putString(KEY_ROTATION_MODE, safe).apply()
+        resetRotation()
+    }
+
+    fun getRotationEveryN(context: Context): Int =
+        prefs(context).getInt(KEY_ROTATION_EVERY_N, 3).coerceIn(1, 50)
+
+    fun setRotationEveryN(context: Context, n: Int) {
+        prefs(context).edit().putInt(KEY_ROTATION_EVERY_N, n.coerceIn(1, 50)).apply()
+        resetRotation()
+    }
+
+    fun getRotationPoolMode(context: Context): String =
+        prefs(context).getString(KEY_ROTATION_POOL_MODE, POOL_ALL) ?: POOL_ALL
+
+    fun setRotationPoolMode(context: Context, poolMode: String) {
+        val safe = when (poolMode) {
+            POOL_FEMALE, POOL_MALE, POOL_CUSTOM_ONLY -> poolMode
+            else -> POOL_ALL
+        }
+        prefs(context).edit().putString(KEY_ROTATION_POOL_MODE, safe).apply()
+        resetRotation()
     }
 }
