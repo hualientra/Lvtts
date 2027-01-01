@@ -136,7 +136,7 @@ object VoiceRepository {
     )
 
     private val lock = Any()
-    private val builtinVoices: List<VoicePreset> by lazy { buildBuiltinVoices() }
+    private val builtinList: List<VoicePreset> by lazy { buildBuiltinVoices() }
     private var cachedCustom: MutableList<VoicePreset>? = null
 
     private fun halton(index: Int, base: Int): Double {
@@ -241,14 +241,14 @@ object VoiceRepository {
         return maxNum + 1
     }
 
-    fun getBuiltinVoices(): List<VoicePreset> = builtinVoices
+    fun getBuiltinVoices(): List<VoicePreset> = builtinList
 
     fun getCustomVoices(context: Context): List<VoicePreset> = synchronized(lock) {
         loadCustomLocked(context).toList()
     }
 
     fun getAllVoices(context: Context): List<VoicePreset> = synchronized(lock) {
-        builtinVoices + loadCustomLocked(context)
+        builtinList + loadCustomLocked(context)
     }
 
     fun getVoiceGroups(context: Context): List<String> =
@@ -259,7 +259,7 @@ object VoiceRepository {
         if (!id.isNullOrBlank()) {
             all.firstOrNull { it.id.equals(id.trim(), ignoreCase = true) }?.let { return it }
         }
-        return builtinVoices.firstOrNull { it.id == "F25" } ?: builtinVoices.first()
+        return builtinList.firstOrNull { it.id == "F25" } ?: builtinList.first()
     }
 
     fun addCustomVoice(
