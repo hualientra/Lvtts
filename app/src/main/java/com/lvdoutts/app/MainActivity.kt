@@ -17,6 +17,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
@@ -64,6 +65,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPreviewSelected: Button
     private lateinit var btnSetDefault: Button
 
+    // 多主播自動輪播與小說對話換角
+    private lateinit var cbRotationEnabled: CheckBox
+    private lateinit var spRotationMode: Spinner
+    private lateinit var spRotationPool: Spinner
+    private lateinit var layoutEveryNBox: LinearLayout
+    private lateinit var tvRotationEveryN: TextView
+    private lateinit var sbRotationEveryN: SeekBar
+    private lateinit var tvRotationStatus: TextView
+    private lateinit var btnPreviewRotation: Button
+    private lateinit var btnResetRotation: Button
+
     // 自訂音色工作台
     private lateinit var btnBaseFemale: Button
     private lateinit var btnBaseMale: Button
@@ -98,16 +110,19 @@ class MainActivity : AppCompatActivity() {
 
         bindViews()
         setupGlobalSliders()
+        setupRotationCard()
         setupCustomStudio()
         setupListeners()
         refreshVoiceSpinners(keepSelectedId = VoiceRepository.getSelectedVoiceId(this))
         updateHttpUi()
+        updateRotationUi()
         initEngineInBackground()
     }
 
     override fun onResume() {
         super.onResume()
         updateHttpUi()
+        updateRotationUi()
         updateStatusSummary()
     }
 
@@ -140,6 +155,16 @@ class MainActivity : AppCompatActivity() {
         etPreviewText = findViewById(R.id.etPreviewText)
         btnPreviewSelected = findViewById(R.id.btnPreviewSelected)
         btnSetDefault = findViewById(R.id.btnSetDefault)
+
+        cbRotationEnabled = findViewById(R.id.cbRotationEnabled)
+        spRotationMode = findViewById(R.id.spRotationMode)
+        spRotationPool = findViewById(R.id.spRotationPool)
+        layoutEveryNBox = findViewById(R.id.layoutEveryNBox)
+        tvRotationEveryN = findViewById(R.id.tvRotationEveryN)
+        sbRotationEveryN = findViewById(R.id.sbRotationEveryN)
+        tvRotationStatus = findViewById(R.id.tvRotationStatus)
+        btnPreviewRotation = findViewById(R.id.btnPreviewRotation)
+        btnResetRotation = findViewById(R.id.btnResetRotation)
 
         btnBaseFemale = findViewById(R.id.btnBaseFemale)
         btnBaseMale = findViewById(R.id.btnBaseMale)
@@ -191,8 +216,16 @@ class MainActivity : AppCompatActivity() {
         val builtin = VoiceRepository.getBuiltinVoices().size
         val custom = VoiceRepository.getCustomVoices(this).size
         val sel = VoiceRepository.findVoice(this, VoiceRepository.getSelectedVoiceId(this))
-        tvStatusSummary.text =
-            "總計 ${all.size} 位正常男女音色（內建 $builtin + 自訂 $custom）\n目前預設朗讀音色：${sel.shortName}"
+        val modeTag = if (VoiceRepository.isRotationEnabled(this)) {
+            if (VoiceRepository.getRotationMode(this) == VoiceRepository.ROTATE_MODE_DIALOGUE) {
+                "🎭 旁白(${sel.id})＋對話換角"
+            } else {
+                "🎲 每 ${VoiceRepository.getRotationEveryN(this)} 句輪播換主播"
+            }
+        } else {
+            "單主播：${sel.shortName}"
+        }
+        tvStatusSummary.text = "總計 ${all.size} 位正常男女音色（內建 $builtin + 自訂 $custom）\n目前模式：$modeTag"
         btnManageCustom.text = "📋 管理 / 刪除自訂音色 ($custom 位)"
     }
 
@@ -209,7 +242,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupGlobalSliders() {
-        // 全域語速倍率 0.60 ~ 1.50
         val initSpeed = VoiceRepository.getGlobalSpeed(this)
         sbGlobalSpeed.max = 90
         sbGlobalSpeed.progress = ((initSpeed - 0.60f) * 100f).roundToInt().coerceIn(0, 90)
@@ -220,7 +252,6 @@ class MainActivity : AppCompatActivity() {
             VoiceRepository.setGlobalSpeed(this, v)
         })
 
-        // 全域氣流比例 0.50 ~ 1.50
         val initAir = VoiceRepository.getAirScale(this)
         sbGlobalAir.max = 100
         sbGlobalAir.progress = ((initAir - 0.50f) * 100f).roundToInt().coerceIn(0, 100)
@@ -231,7 +262,6 @@ class MainActivity : AppCompatActivity() {
             VoiceRepository.setAirScale(this, v)
         })
 
-        // 句間停頓 0 ~ 500 ms
         val initPause = VoiceRepository.getPauseMs(this)
         sbPauseMs.max = 50
         sbPauseMs.progress = (initPause / 10).coerceIn(0, 50)
@@ -244,6 +274,145 @@ class MainActivity : AppCompatActivity() {
 
         cbAutoT2s.setOnCheckedChangeListener { _, isChecked ->
             VoiceRepository.setAutoT2sEnabled(this, isChecked)
+        }
+    }
+
+    private fun setupRotationCard() {
+        spRotationMode.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            listOf(
+                "小說模式：旁白固定＋引號「」/“”對話自動換角",
+                "均勻輪播：每隔 N 句自動跨組隨機換主播"
+            )
+        )
+        spRotationPool.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            listOf(
+                "全部正常男女音色混合（240+ 位）",
+                "僅抽樣正常女聲",
+                "僅抽樣正常男聲",
+                "僅抽樣手動新增 / 擴充的自訂音色"
+            )
+        )
+
+        cbRotationEnabled.isChecked = VoiceRepository.isRotationEnabled(this)
+        spRotationMode.setSelection(
+            if (VoiceRepository.getRotationMode(this) == VoiceRepository.ROTATE_MODE_EVERY_N) 1 else 0
+        )
+        spRotationPool.setSelection(
+            when (VoiceRepository.getRotationPoolMode(this)) {
+                VoiceRepository.POOL_FEMALE -> 1
+                VoiceRepository.POOL_MALE -> 2
+                VoiceRepository.POOL_CUSTOM_ONLY -> 3
+                else -> 0
+            }
+        )
+
+        sbRotationEveryN.max = 49 // 1 ~ 50 句
+        val initEveryN = VoiceRepository.getRotationEveryN(this)
+        sbRotationEveryN.progress = (initEveryN - 1).coerceIn(0, 49)
+        tvRotationEveryN.text = "每隔幾句自動換主播：$initEveryN 句"
+
+        cbRotationEnabled.setOnCheckedChangeListener { _, checked ->
+            VoiceRepository.setRotationEnabled(this, checked)
+            updateRotationUi()
+            updateStatusSummary()
+        }
+
+        spRotationMode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                val mode = if (pos == 1) VoiceRepository.ROTATE_MODE_EVERY_N else VoiceRepository.ROTATE_MODE_DIALOGUE
+                if (VoiceRepository.getRotationMode(this@MainActivity) != mode) {
+                    VoiceRepository.setRotationMode(this@MainActivity, mode)
+                }
+                updateRotationUi()
+                updateStatusSummary()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        spRotationPool.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                val pool = when (pos) {
+                    1 -> VoiceRepository.POOL_FEMALE
+                    2 -> VoiceRepository.POOL_MALE
+                    3 -> VoiceRepository.POOL_CUSTOM_ONLY
+                    else -> VoiceRepository.POOL_ALL
+                }
+                if (VoiceRepository.getRotationPoolMode(this@MainActivity) != pool) {
+                    VoiceRepository.setRotationPoolMode(this@MainActivity, pool)
+                }
+                updateRotationUi()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        sbRotationEveryN.setOnSeekBarChangeListener(simpleSeekListener { p ->
+            val n = p + 1
+            tvRotationEveryN.text = "每隔幾句自動換主播：$n 句"
+            VoiceRepository.setRotationEveryN(this, n)
+            updateRotationUi()
+            updateStatusSummary()
+        })
+
+        btnResetRotation.setOnClickListener {
+            VoiceRepository.resetRotation()
+            toast("已重置多主播輪播順序與計數器！")
+        }
+
+        btnPreviewRotation.setOnClickListener {
+            previewRotationSample()
+        }
+    }
+
+    private fun updateRotationUi() {
+        val enabled = VoiceRepository.isRotationEnabled(this)
+        val isEveryN = (VoiceRepository.getRotationMode(this) == VoiceRepository.ROTATE_MODE_EVERY_N)
+        layoutEveryNBox.visibility = if (isEveryN) View.VISIBLE else View.GONE
+
+        val poolCount = VoiceRepository.getRotationPool(this).size
+        val narrator = VoiceRepository.findVoice(this, VoiceRepository.getSelectedVoiceId(this))
+        tvRotationStatus.text = if (!enabled) {
+            "目前狀態：未啟用（固定使用「${narrator.shortName}」朗讀）"
+        } else if (isEveryN) {
+            "目前狀態：🟢 啟用中｜每 ${VoiceRepository.getRotationEveryN(this)} 句隨機換人（音色池 $poolCount 位）"
+        } else {
+            "目前狀態：🟢 啟用中｜旁白固定「${narrator.shortName}」，引號對話從 $poolCount 位角色中自動換角"
+        }
+    }
+
+    private fun previewRotationSample() {
+        val sampleText = if (VoiceRepository.getRotationMode(this) == VoiceRepository.ROTATE_MODE_DIALOGUE) {
+            "夜深了，巷口傳來輕輕的腳步聲。「請問，這裡是青雲書屋嗎？」少年輕聲問道。老人抬起頭微笑著說：「歡迎進來坐坐，外頭風挺大的。」"
+        } else {
+            "第一章的開頭總是充滿驚喜。微風輕輕吹過窗邊的竹林。遠方的鐘聲慢慢響起。我們繼續聽下一段精彩的故事。"
+        }
+        val narrator = VoiceRepository.findVoice(this, VoiceRepository.getSelectedVoiceId(this))
+        val oldLabel = btnPreviewRotation.text
+        btnPreviewRotation.isEnabled = false
+        btnPreviewRotation.text = "⏳ 合成試聽中..."
+
+        bgExecutor.execute {
+            val pcm = NativeTtsEngine.synthesizeLongTextWithRotation(
+                context = applicationContext,
+                rawText = sampleText,
+                narratorVoice = narrator,
+                speedMul = VoiceRepository.getGlobalSpeed(applicationContext),
+                airScale = VoiceRepository.getAirScale(applicationContext),
+                pauseMs = VoiceRepository.getPauseMs(applicationContext),
+                forceRotation = true
+            )
+            runOnUiThread {
+                btnPreviewRotation.isEnabled = true
+                btnPreviewRotation.text = oldLabel
+                if (pcm.isEmpty()) {
+                    toast("輪播試聽失敗，請確認模型已載入")
+                } else {
+                    playPcm(pcm)
+                }
+            }
         }
     }
 
@@ -264,12 +433,12 @@ class MainActivity : AppCompatActivity() {
             listOf("男女各半混合", "全部生成正常女聲", "全部生成正常男聲")
         )
 
-        sbPitch.max = 32   // -12.0 ~ +4.0 (0.5 step)
-        sbTract.max = 37   // 0.78 ~ 1.15 (0.01 step)
-        sbRange.max = 9    // 0.85 ~ 1.30 (0.05 step)
-        sbSpeed.max = 20   // 0.82 ~ 1.22 (0.02 step)
-        sbCord.max = 26    // 0.72 ~ 1.24 (0.02 step)
-        sbAir.max = 31     // 0.25 ~ 1.80 (0.05 step)
+        sbPitch.max = 32
+        sbTract.max = 37
+        sbRange.max = 9
+        sbSpeed.max = 20
+        sbCord.max = 26
+        sbAir.max = 31
 
         sbPitch.setOnSeekBarChangeListener(simpleSeekListener {
             tvPitchVal.text = String.format(Locale.US, "音高 (Pitch)：%+.1f 半音", currentCustomPitch())
@@ -392,8 +561,9 @@ class MainActivity : AppCompatActivity() {
         btnSetDefault.setOnClickListener {
             val voice = getSelectedSpinnerVoice() ?: return@setOnClickListener
             VoiceRepository.setSelectedVoiceId(this, voice.id)
+            updateRotationUi()
             updateStatusSummary()
-            toast("已將「${voice.shortName}」設為靜讀天下 / 閱讀預設朗讀音色！")
+            toast("已將「${voice.shortName}」設為預設音色 / 小說旁白！")
         }
 
         btnBaseFemale.setOnClickListener { applyBasePreset("female") }
@@ -422,6 +592,7 @@ class MainActivity : AppCompatActivity() {
             etCustomName.setText("")
             VoiceRepository.setSelectedVoiceId(this, created.id)
             refreshVoiceSpinners(keepSelectedId = created.id)
+            updateRotationUi()
             updateStatusSummary()
             toast("✅ 已新增並設為預設：「${created.name}」")
         }
@@ -440,6 +611,7 @@ class MainActivity : AppCompatActivity() {
             val prefix = etExpandPrefix.text.toString()
             val added = VoiceRepository.batchExpandVoices(this, count, genderMode, prefix)
             refreshVoiceSpinners(keepSelectedId = VoiceRepository.getSelectedVoiceId(this))
+            updateRotationUi()
             updateStatusSummary()
             toast("🎉 已成功擴充 $added 位正常男女音色！")
         }
@@ -614,11 +786,13 @@ class MainActivity : AppCompatActivity() {
                     .setNeutralButton("設為預設") { _, _ ->
                         VoiceRepository.setSelectedVoiceId(this, target.id)
                         refreshVoiceSpinners(target.id)
+                        updateRotationUi()
                         toast("已設為預設：${target.shortName}")
                     }
                     .setNegativeButton("🗑️ 刪除") { _, _ ->
                         VoiceRepository.deleteCustomVoice(this, target.id)
                         refreshVoiceSpinners(VoiceRepository.getSelectedVoiceId(this))
+                        updateRotationUi()
                         toast("已刪除 ${target.id}")
                     }
                     .show()
@@ -626,6 +800,7 @@ class MainActivity : AppCompatActivity() {
             .setNeutralButton("清空全部自訂") { _, _ ->
                 VoiceRepository.deleteCustomVoice(this, "ALL")
                 refreshVoiceSpinners("F25")
+                updateRotationUi()
                 toast("已清空所有自訂音色（內建 240 位不受影響）")
             }
             .setNegativeButton("關閉", null)
