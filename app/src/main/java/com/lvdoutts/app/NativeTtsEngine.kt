@@ -99,7 +99,6 @@ object NativeTtsEngine {
 
             val ok = nativeInit(lvd.absolutePath, wasm.absolutePath, g2p.absolutePath)
             if (!ok) {
-                // 若使用者下載的更新檔損毀，自動還原 APK 內建版本
                 Log.w(TAG, "載入模型失敗，嘗試還原內建備份...")
                 copyBundledAssetsIfNeeded(context, forceCopy = true)
                 initialized = nativeInit(lvd.absolutePath, wasm.absolutePath, g2p.absolutePath)
@@ -170,7 +169,7 @@ object NativeTtsEngine {
         }
     }
 
-    /** 整段文字合成（自動淨化、斷句、加入句間停頓），返回 24kHz 16-bit PCM */
+    /** 固定單一音色長文合成（供音色試聽與自訂工作台使用） */
     fun synthesizeLongText(
         context: Context,
         rawText: String,
@@ -205,8 +204,77 @@ object NativeTtsEngine {
                 }
             }
         }
+        return concatWithPause(segments, totalSamples, pauseSamples)
+    }
 
-        if (totalSamples <= 0) return ShortArray(0)
+    /** 支援「每 N 句輪播」與「旁白＋引號對話自動換角」的長文合成 */
+    fun synthesizeLongTextWithRotation(
+        context: Context,
+        rawText: String,
+        narratorVoice: VoicePreset,
+        speedMul: Float = 1.0f,
+        airScale: Float = 1.0f,
+        pauseMs: Int = 180,
+        pitchOffsetSemi: Float = 0.0f,
+        forceRotation: Boolean? = null
+    ): ShortArray {
+        val rotateEnabled = forceRotation ?: VoiceRepository.isRotationEnabled(context)
+        if (!rotateEnabled) {
+            return synthesizeLongText(context, rawText, narratorVoice, speedMul, airScale, pauseMs, pitchOffsetSemi)
+        }
+
+        val mode = VoiceRepository.getRotationMode(context)
+        val isDialogueMode = (mode == VoiceRepository.ROTATE_MODE_DIALOGUE)
+        val taggedChunks = TextProcessor.splitIntoTaggedChunks(rawText, maxChars = 45, tagDialogue = isDialogueMode)
+        if (taggedChunks.isEmpty()) return ShortArray(0)
+
+        val segments = ArrayList<ShortArray>(taggedChunks.size)
+        var totalSamples = 0
+        val pauseSamples = ((SAMPLE_RATE * pauseMs.coerceIn(0, 800)) / 1000)
+        var prevWasDialogue = false
+
+        taggedChunks.forEachIndexed { idx, (chunk, isDialogue) ->
+            val voiceForChunk = if (isDialogueMode) {
+                if (!isDialogue) {
+                    narratorVoice
+                } else {
+                    if (!prevWasDialogue) {
+                        VoiceRepository.nextVoiceForDialogue(context, narratorVoice)
+                    } else {
+                        VoiceRepository.getCurrentLastDialogueOrFallback(context, narratorVoice)
+                    }
+                }
+            } else {
+                VoiceRepository.nextVoiceForEveryN(context)
+            }
+            prevWasDialogue = isDialogue
+
+            val pcm = synthesizeChunk(
+                context = context,
+                chunk = chunk,
+                voice = voiceForChunk,
+                speedMul = speedMul,
+                airScale = airScale,
+                pitchOffsetSemi = pitchOffsetSemi,
+                seed = idx + 1
+            )
+            if (pcm.isNotEmpty()) {
+                segments.add(pcm)
+                totalSamples += pcm.size
+                if (idx < taggedChunks.lastIndex && pauseSamples > 0) {
+                    totalSamples += pauseSamples
+                }
+            }
+        }
+        return concatWithPause(segments, totalSamples, pauseSamples)
+    }
+
+    private fun concatWithPause(
+        segments: List<ShortArray>,
+        totalSamples: Int,
+        pauseSamples: Int
+    ): ShortArray {
+        if (totalSamples <= 0 || segments.isEmpty()) return ShortArray(0)
         val out = ShortArray(totalSamples)
         var pos = 0
         segments.forEachIndexed { idx, seg ->
